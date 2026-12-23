@@ -29,10 +29,11 @@ export async function rpc(io: Fetcher, c: { mcpUrl: string }, id: number, method
   if (!isObj(msg["result"])) return refuse(`the service refused ${method}. Nothing was signed.`);
   return msg["result"];
 }
-async function readCapped(res: Response): Promise<string> {
+/** A response body as text, at most `max` bytes: a larger one is dropped unread and throws. */
+export async function readCapped(res: Response, max = MAX_BODY): Promise<string> {
   const reader = res.body?.getReader(); if (!reader) return "";
   const chunks: Uint8Array[] = []; let n = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; n += value.length; if (n > MAX_BODY) { void reader.cancel(); throw new Error("too large"); } chunks.push(value); }
+  for (;;) { const { done, value } = await reader.read(); if (done) break; n += value.length; if (n > max) { void reader.cancel(); throw new Error("too large"); } chunks.push(value); }
   return Buffer.concat(chunks).toString("utf8");
 }
 /** `fresh` (the paid call): a NEW connection ("connection: close"), so fetch cannot replay the request on a broken reused socket: one payment, never a retry. */

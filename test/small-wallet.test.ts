@@ -95,6 +95,7 @@ describe("the small wallet: withdraw", () => {
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(c.sent[0]!));
     expect(Object.keys(tx.signatures)).toEqual([KEY.address]);
     const m = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    if (!("instructions" in m)) throw new Error("v1 message");
     const acct = (i: number): string => String(m.staticAccounts[i]);
     expect(m.instructions).toHaveLength(2);
     const [create, transfer] = m.instructions as unknown as { programAddressIndex: number; accountIndices: number[]; data: Uint8Array }[];

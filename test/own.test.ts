@@ -38,6 +38,12 @@ describe("own-key path: any verified listing, the user's own wallet and cap", ()
     for (const a of [accept({ payTo: ME }), accept({ extra: { feePayer: ME, memo: "m" } }), accept({ extra: { feePayer: SELLER, memo: "m" } })]) { const t = tools(); expect((await ownSigner(t).sign(a, {})).kind, JSON.stringify(a)).toBe("refused"); expect(t.built()).toBe(0); }
     expect(PAYZILLA_FEE_PAYER).toBe(FEE);
   });
+  it("a seller's version list is built as version 0 and sent back as received", async () => {
+    const got: Record<string, unknown>[] = [], a = accept({ extra: { feePayer: FEE, memo: MEMO, transactionVersions: [0, 1] } });
+    const s = await ownSigner(tools({ create: async (x) => { got.push(x); return "AQ".repeat(80); } })).sign(a, {});
+    expect(got).toEqual([{ ...a, extra: { feePayer: FEE, memo: MEMO, transactionVersions: [0] } }]);
+    expect(s).toMatchObject({ kind: "signed", payload: { accepted: a } }); expect(a.extra).toEqual({ feePayer: FEE, memo: MEMO, transactionVersions: [0, 1] });
+  });
   it("end to end with fakes: pays any seller's listing within the cap; the terms must name the listing's own wallet; above the cap the pay link", async () => {
     const run = async (o: { detail?: Record<string, unknown>; terms?: Record<string, unknown>; cap?: bigint } = {}) => {
       const calls: string[] = [];
@@ -49,5 +55,7 @@ describe("own-key path: any verified listing, the user's own wallet and cap", ()
     const other = await run({ terms: terms({ payTo: FEE }) }); expect(other.answer.outcome).toBe("refused"); expect(other.calls).not.toContain("paid");
     expect((await run({ detail: detail({ priceUsdc: "0.50" }) })).answer).toMatchObject({ outcome: "needs approval", payLink: `https://paywith.payzilla.ai/p/${ID}` });
     expect((await run({ detail: detail({ priceUsdc: "0.50" }), terms: terms({ amount: "500000" }), cap: 500_000n })).answer.outcome).toBe("settled");
+    expect((await run({ terms: terms({ extra: { feePayer: FEE, memo: MEMO, transactionVersions: [0, 1] } }) })).answer.outcome).toBe("settled");   // the seller's version list
+    const v1 = await run({ terms: terms({ extra: { feePayer: FEE, memo: MEMO, transactionVersions: [1] } }) }); expect(v1.answer.outcome).toBe("refused"); expect(v1.calls).not.toContain("paid");
   });
 });
