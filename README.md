@@ -2,16 +2,18 @@
 
 Let your AI assistant pay for things on the Payzilla Marketplace, in USDC on Solana, from a small wallet of its own. The wallet's key stays in your computer's keychain; Payzilla never sees it.
 
-MIT licence · release v0.2.3 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
+MIT licence · release v0.3.0 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
 
 **Cost to try:** the tool is free. You put a little USDC in the small wallet and pay only the listing's price (from 0.01 USDC). Payzilla pays the network fee today.
 
 ```bash
-git clone --branch v0.2.3 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
+git clone --branch v0.3.0 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
 ```
 Setup installs what the tool needs, makes the small wallet (only if this computer has none), adds `payzilla-wallet` and the Marketplace to Claude Code, and prints the line for Codex. Then it prints the wallet's address and a link a Solana wallet can open to send it USDC. Running it again keeps the wallet and the entries it finds. Setup runs on macOS and Linux (tested by us on macOS; on Linux its tests pass in CI, but a real setup has not been run yet); on Windows, use the steps by hand below.
 
 Then ask your assistant: "Find a Payzilla listing for X and pay it with payzilla-wallet." The cap per payment is 0.50 USDC until you change it: `node ~/payzilla-payer/src/server.ts cap 1`.
+
+Ask before you pay, or look back: "Check this listing before you pay it" or "What did my wallet pay?" The `check` tool only reads: it pays nothing and signs nothing.
 
 - Git may print that the release tag "is not a commit". The release tag is a signed tag pointing at a commit; the warning is harmless.
 - If you already have an MCP server named `payzilla-wallet`, setup keeps it and tells you. To try it in a clean Claude Code session with only the servers from one file: `claude --strict-mcp-config --mcp-config <file.json>`.
@@ -23,7 +25,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 
 **What can go wrong.** An AI assistant using this tool can pay without asking you each time. It can be misled by listing text or by other content (prompt injection), can make mistakes, and can be affected by bugs in this tool, in Payzilla's service or in a seller's service. Any program that runs as your user on your computer, including the AI assistant's shell, may be able to read the key in your keychain. A Solana transaction cannot be undone.
 
-**What protects you** is only: the small balance of the wallet this tool creates, the per-payment cap you set (0.50 USDC by default, up to 10 USDC), a repeat guard (10 payments an hour) and Payzilla's service limits (10 USDC per payment and 100 USDC a day across all users) These are safety nets, not guarantees, and they can change. Put in only what you are ready to lose. Withdraw what you do not need.
+**What protects you** is only: the small balance of the wallet this tool creates, the per-payment cap you set (0.50 USDC by default, up to 10 USDC), a repeat guard (10 payments an hour), your allowed list if you make one, and Payzilla's service limits (10 USDC per payment and 100 USDC a day across all users). These are safety nets, not guarantees, and they can change. Put in only what you are ready to lose. Withdraw what you do not need.
 
 **Verified** means Payzilla marked a listing itself after looking at it. It is not an endorsement or a guarantee. Payzilla may refuse a payment, change limits or stop the service at any time. Payzilla pays the network fee today and may stop doing so.
 
@@ -34,7 +36,10 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 ## What it does
 - Reads the listing from the Payzilla Marketplace and takes the receiving wallet and the price from it.
 - Pays only if the payment terms name that same wallet and price, the price is within your cap, and fewer than 10 payments went through in the last hour. Otherwise it pays nothing and gives you the listing's pay link, so you can pay yourself.
-- Signs on your computer with the small wallet's key, read from the keychain only to sign. Payzilla's fee payer pays the network fee.
+- If you make an allowed list, pays only the listings on it, each only to the wallet saved when you allowed it.
+- Checks a listing without paying (`check`): the price, the receiving wallet, whether it is Verified, and whether the tool would pay it now or why not. A check is not an approval, and the listing can change before you pay.
+- Shows what the wallet did (`check` with no listing): its last 10 USDC movements, what it paid in 24 hours and 7 days, the balance and the payments left this hour. It reads them from Solana's public server, which can take up to a minute. A total is left empty when those 10 movements do not reach back far enough.
+- Signs on your computer with the small wallet's key. The key is read from the keychain to sign, and to find the wallet's address and balance. Payzilla's fee payer pays the network fee.
 
 ## Requirements
 - Node.js 24 or newer.
@@ -46,7 +51,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 ### By hand (Windows, or if you prefer)
 On Windows, open a normal PowerShell window, not "Run as administrator" (that one starts in `C:\Windows\System32`). Get the code and go into its folder:
 ```powershell
-git clone --branch v0.2.3 https://github.com/payzillaai/payer.git payzilla-payer
+git clone --branch v0.3.0 https://github.com/payzillaai/payer.git payzilla-payer
 cd payzilla-payer
 ```
 In PowerShell, type `npm.cmd` where this page says `npm` (and `claude.cmd` if you installed Claude Code with npm). Windows often blocks the plain `npm` command with an error that a script "cannot be loaded". Or use Command Prompt, where plain `npm` works. You do not need to change any PowerShell setting. Copy each command exactly; in Command Prompt leave out the `# ...` notes.
@@ -56,7 +61,6 @@ node src/small-wallet.ts init        # makes the wallet; prints only its address
 claude mcp add payzilla-wallet --scope user -- node "<full path>/src/server.ts"
 claude mcp add --transport http --scope user payzilla https://paywith.payzilla.ai/mcp/read
 ```
-npm may report "3 high severity vulnerabilities" and suggest `npm audit fix --force`. Do not run it: it replaces the pinned versions. It is the one advisory explained under Known advisory below.
 
 ## Connect another assistant
 - The payer is a local MCP server over stdio. The command is `node`, the argument is the full path to `src/server.ts`.
@@ -70,7 +74,7 @@ npm may report "3 high severity vulnerabilities" and suggest `npm audit fix --fo
 | Answer | Meaning |
 |---|---|
 | `settled` | Paid. The answer has the transaction. |
-| `needs approval` | Paid nothing: above your cap, 10 payments in the last hour, or the tool is off. You get the pay link. |
+| `needs approval` | Paid nothing: above your cap, not on your allowed list, the listing's wallet changed since you allowed it, 10 payments in the last hour, or the tool is off. You get the pay link. |
 | `refused` | Paid nothing, nothing was sent. For example, the wallet holds less than the price, or the terms did not match the listing. After 10 refused tries in an hour, it tries at most once a minute. |
 | `unknown` | A payment may have been sent. The tool stops paying until you check. With a pending transaction: do not pay again; check it first. |
 | `blocked` | An earlier payment is still open or unknown. |
@@ -81,17 +85,16 @@ node src/small-wallet.ts address                     # the address and the balan
 node src/small-wallet.ts fund                        # the address and a link to send it USDC from a Solana wallet
 node src/small-wallet.ts withdraw <address> <USDC>   # send USDC out; you type a confirmation word
 node src/small-wallet.ts remove                      # delete the key; it refuses while USDC is left
+node src/server.ts cap <USDC>                        # the most one payment can be (up to 10)
+node src/server.ts allow <listing id>                # pay only allowed listings; you type a confirmation word
+node src/server.ts allow list                        # the listings you allowed and their wallets
+node src/server.ts allow remove <listing id>         # take one off the list
+node src/server.ts allow any                         # delete the list: any Verified listing again
 node src/server.ts clear                             # after an unknown answer, once you checked the chain
 ```
+When you allow a listing, the tool saves the wallet Payzilla's service names at that moment. Check that wallet with the seller first. An empty list pays nothing. A program running as you can change the list, so the small balance stays the real limit.
+
 To stop all payments, create an empty file named `off` in the tool's folder: `~/.payzilla-payer/assistant/off` on macOS and Linux, `%USERPROFILE%\.payzilla-payer\assistant\off` on Windows. Delete it to start again.
-
-## Known advisory
-
-`npm audit` reports one high-severity advisory: GHSA-mrhx-c7xc-m3w5, in `zod` before 4.6.6 (validating very large collections can use up memory). It comes in through the x402 library this tool uses (`@x402/svm` 2.28.0, which brings `@x402/core` 2.28.0).
-
-This tool never loads that part. It uses only the x402 payment client, which does not use `zod`. The answers it reads from Payzilla are capped at 64 KB and checked by its own strict rules first. Even in the worst case the tool would only stop: your key stays in the keychain and nothing is sent.
-
-Our CI fails on any other high or critical advisory. This one stays allowed, by its id only, until we move to the fixed library version.
 
 ## Licence
 MIT. See LICENSE.

@@ -55,11 +55,16 @@ export function refusalWait(refusals: readonly number[], now: number): number | 
   return wait > 0 ? wait : null;
 }
 
-export async function payListing(d: Deps, listingId: unknown): Promise<Answer> {
-  if (typeof listingId !== "string" || !UUID.test(listingId)) return { outcome: "refused", reason: "listing_id must be a listing uuid" };
+const BLOCKED = "a payment is open or its outcome is unknown; check the wallet and the chain before any new payment";
+/** The answer when the wallet side says no. */
+export const walletRefused = (reason: string): string => `the wallet refused to sign: ${reason}; nothing was sent`;
+
+/** Everything that is checked BEFORE the payment terms are asked for: one free listing read, and nothing is written. A payment and the free check both run exactly this. */
+export type Ready = { stop: Answer } | { stop: null; link: string; rule: Allowed; price: bigint; shown: { listing: string; amount: string } };
+export async function beforeTerms(d: Omit<Deps, "signer">, listingId: unknown): Promise<Ready> {
+  if (typeof listingId !== "string" || !UUID.test(listingId)) return { stop: { outcome: "refused", reason: "listing_id must be a listing uuid" } };
   const link = payLink(listingId);
-  const human = (outcome: Answer["outcome"], reason: string, more: Partial<Answer> = {}): Answer => ({ outcome, reason, payLink: link, ...more });
-  const BLOCKED = "a payment is open or its outcome is unknown; check the wallet and the chain before any new payment";
+  const human = (outcome: Answer["outcome"], reason: string, more: Partial<Answer> = {}): Ready => ({ stop: { outcome, reason, payLink: link, ...more } });
   if (!d.enabled()) return human("needs approval", "the payer tool is switched off; a person can pay with the link");
   if (d.store.marker()) return human("blocked", BLOCKED);
   const rule = d.allow.find((a) => a.listingId === listingId);
@@ -77,6 +82,14 @@ export async function payListing(d: Deps, listingId: unknown): Promise<Answer> {
   if (price > rule.maxMinor) return human("needs approval", `the price is above the ${usdc(rule.maxMinor)} USDC limit for paying by itself`, shown);
   const early = repeatRefusal(d.store.attempts(), d.now(), d.repeatLimit);
   if (early) return human("needs approval", early, shown);
+  return { stop: null, link, rule, price, shown };
+}
+
+export async function payListing(d: Deps, id: unknown): Promise<Answer> {
+  const ready = await beforeTerms(d, id);
+  if (ready.stop) return ready.stop;
+  const { link, rule, price, shown } = ready, listingId = rule.listingId;
+  const human = (outcome: Answer["outcome"], reason: string, more: Partial<Answer> = {}): Answer => ({ outcome, reason, payLink: link, ...more });
 
   const terms = await d.call("listing_pay", { id: listingId });
   const pr = terms["structuredContent"];
@@ -100,7 +113,7 @@ export async function payListing(d: Deps, listingId: unknown): Promise<Answer> {
   if (s.kind === "refused") {
     try { d.store.saveRefusals([...d.store.refusals().filter((t) => t <= at && at - t < REPEAT_WINDOW_MS), at]); } catch { /* a refusal not recorded only loosens the slow-down */ }
     d.store.release();
-    return human("refused", `the wallet refused to sign: ${s.reason}; nothing was sent`, shown);
+    return human("refused", walletRefused(s.reason), shown);
   }
   const unknown = (reason: string, more: Partial<Marker> = {}, extra: Partial<Answer> = {}): Answer => {
     try { d.store.update({ ...marker, ...more, state: "unknown" }); } catch { /* the pending marker stays, which blocks just the same */ }

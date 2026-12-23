@@ -8,7 +8,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain node module (no types)
-import { analyzePaymentTransaction, signerFromText, USDC_MINT } from "./lib/x402-client.mjs";
+import { analyzePaymentTransaction, buildTerms, signerFromText, USDC_MINT } from "./lib/x402-client.mjs";
 import { callTool } from "./lib/mcp-client.ts";
 import { createPrompts } from "./lib/hidden-prompt.mjs";
 import { isMain, scriptPath } from "./lib/main-guard.ts";
@@ -47,15 +47,16 @@ export interface OwnTools {
   analyze(tx: string, exp: Record<string, unknown>): Promise<{ ok: boolean; reason?: string }>;         // the local check of the bytes about to be sent (four instructions, amount, payee, memo, our signature)
   payer: string;
 }
+export const OWN_PAYEE = "the payee is your own wallet";
 /** A Signer over the user's own key. Signing is local and nothing is sent here, so every failure is a refusal (no payment can exist). */
 export function ownSigner(t: OwnTools): Signer {
   return {
     async sign(accept, resource) {
       const x = isObj(accept["extra"]) ? accept["extra"] : {};
-      if (accept["payTo"] === t.payer) return { kind: "refused", reason: "the payee is your own wallet" };
+      if (accept["payTo"] === t.payer) return { kind: "refused", reason: OWN_PAYEE };
       if (x["feePayer"] !== PAYZILLA_FEE_PAYER) return { kind: "refused", reason: "the fee payer is not Payzilla's" };
       let tx: string;
-      try { tx = await t.create(accept); } catch { return { kind: "refused", reason: "the payment could not be built (the Solana RPC or the wallet)" }; }
+      try { tx = await t.create(buildTerms(accept)); } catch { return { kind: "refused", reason: "the payment could not be built (the Solana RPC or the wallet)" }; }
       const ok = await t.analyze(tx, { payer: t.payer, feePayer: PAYZILLA_FEE_PAYER, payTo: accept["payTo"], mint: USDC_MINT, amount: BigInt(String(accept["amount"])), memo: x["memo"] });
       if (!ok.ok) return { kind: "refused", reason: "the signed payment failed the local check" };
       return { kind: "signed", payload: { x402Version: 2, resource: isObj(resource) ? resource : { url: RESOURCE }, accepted: accept, payload: { transaction: tx } } };

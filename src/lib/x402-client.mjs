@@ -39,8 +39,11 @@ export function validateChallenge(pr, c) {
   if (a.maxTimeoutSeconds !== undefined && !(Number.isInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds >= 1 && a.maxTimeoutSeconds <= 600)) bad("the timeout is not usable");
   const x = a.extra;
   if (!isObj(x)) bad("no extra");
-  const keys = Object.keys(x).sort().join();
+  const keys = Object.keys(x).filter((k) => k !== "transactionVersions").sort().join();
   if (keys !== "feePayer,memo" && keys !== "feePayer,memo,paymentFlow") bad("extra has an unknown or missing field");
+  const tv = x.transactionVersions;   // the seller's list of transaction versions it takes: kept as received, the payment is built as version 0
+  if (tv !== undefined && (!Array.isArray(tv) || tv.length === 0 || tv.some((v) => v !== 0 && v !== 1) || new Set(tv).size !== tv.length)) bad("the list of transaction versions is not usable");
+  if (tv !== undefined && !tv.includes(0)) bad("the seller does not take a version 0 payment");
   if (typeof x.memo !== "string" || !MEMO_RE.test(x.memo)) bad("the memo is not a payment id");
   if (x.paymentFlow !== undefined && x.paymentFlow !== "upfront") bad("unknown payment flow");
   if (typeof x.feePayer !== "string" || !B58.test(x.feePayer)) bad("the fee payer is not an address");
@@ -51,6 +54,9 @@ export function validateChallenge(pr, c) {
   }
   return a;
 }
+
+/** The terms to BUILD from: always version 0 (the x402 client picks the highest version the list allows). The payment itself carries the terms as received. */
+export const buildTerms = (a) => ({ ...a, extra: { ...a.extra, transactionVersions: [0] } });
 
 /** text -> a non-extractable signer. Accepts the 64-number JSON array or the base58 of the 64 secret key bytes. Every failure is the same fixed sentence. */
 export async function signerFromText(text, { jsonOnly }) {
@@ -72,7 +78,7 @@ export async function signerFromText(text, { jsonOnly }) {
 }
 
 // ---------------------------------------------------------------- the local analysis of the signed transaction
-/** An own check (not the facilitator's code) on the bytes about to be sent: exactly 4 instructions (compute limit, compute price, one classic-Token TransferChecked, one memo) and nothing else, fee payer slot unsigned, your signature valid.
+/** An own check (not the facilitator's code) on the bytes about to be sent: a version 0 transaction, exactly 4 instructions (compute limit, compute price, one classic-Token TransferChecked, one memo) and nothing else, fee payer slot unsigned, your signature valid.
  *  exp = { payer, feePayer, payTo, mint, amount (bigint), memo, destAta? }. Returns { ok: true } or { ok: false, reason }. */
 export async function analyzePaymentTransaction(b64, exp) {
   const no = (reason) => ({ ok: false, reason });
@@ -83,6 +89,7 @@ export async function analyzePaymentTransaction(b64, exp) {
     const { findAssociatedTokenPda } = await import("@solana-program/token-2022");
     const tx = kit.getTransactionDecoder().decode(kit.getBase64Encoder().encode(b64));
     const compiled = kit.getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    if (compiled.version !== 0) return no("the transaction is not version 0");
     const accts = compiled.staticAccounts.map(String);
     if (accts[0] !== exp.feePayer) return no("the fee payer of the transaction is not the one named by the endpoint");
     if (compiled.header.numSignerAccounts !== 2 || accts[1] !== exp.payer) return no("the transaction is not signed by exactly the fee payer and you");
@@ -91,7 +98,7 @@ export async function analyzePaymentTransaction(b64, exp) {
     if (sigs[exp.feePayer] != null) return no("the fee payer slot is already signed");
     const mine = sigs[exp.payer];
     if (!mine || mine.length !== 64) return no("your signature is missing");
-    const pub = await crypto.subtle.importKey("raw", kit.getAddressEncoder().encode(exp.payer), "Ed25519", false, ["verify"]);
+    const pub = await crypto.subtle.importKey("raw", kit.getAddressEncoder().encode(exp.payer), "Ed25519", true, ["verify"]);
     if (!(await kit.verifySignature(pub, mine, tx.messageBytes))) return no("your signature does not verify");
     const ixs = kit.decompileTransactionMessage(compiled).instructions;
     if (ixs.length !== 4) return no("the transaction does not have exactly four instructions");

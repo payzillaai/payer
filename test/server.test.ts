@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Keychain } from "../src/keychain.ts";
 import type { OwnTools } from "../src/own.ts";
 import { PENDING_WORDS } from "../src/payer.ts";
+import { allowCommand, readAllow } from "../src/server.ts";
 import { ASSISTANT_REPEAT_LIMIT, CAP_CEILING_MINOR, DEFAULT_CAP_MINOR, ERROR_WORDS, PAID_TIMEOUT_MS, READ_TIMEOUT_MS, SIGN_TIMEOUT_MS, TOOL, WARNING, parseCap, payFromSmallWallet, readCap, served, serviceCall, setCap, type ServerDeps } from "../src/server.ts";
 import { fileStore } from "../src/store.ts";
 import { newWallet } from "../src/small-wallet.ts";
@@ -32,10 +33,11 @@ function fakeService(o: { price?: bigint; payTo?: string; paid?: Paid } = {}) {
   return { call, calls };
 }
 const memKc = (read: () => Promise<string> = async () => KEY): Keychain => ({ exists: async () => true, add: async () => undefined, read, remove: async () => undefined });
+const never = async (): Promise<never> => { throw new Error("a payment reads no history"); };
 function wallet(o: { balance?: () => Promise<bigint | null>; read?: () => Promise<string>; create?: () => Promise<string> } = {}) {
   let built = 0;
   const tools = async (secret: string): Promise<OwnTools> => { expect(secret).toBe(KEY); return { payer: ME, create: o.create ?? (async () => { built++; return "AQ".repeat(80); }), analyze: async () => ({ ok: true }) }; };
-  return { parts: { kc: memKc(o.read), balance: o.balance ?? (async () => 2_000_000n), tools }, built: () => built };
+  return { parts: { kc: memKc(o.read), balance: o.balance ?? (async () => 2_000_000n), tools, account: never, history: { signatures: never, transaction: never } }, built: () => built };
 }
 function setup(o: { cap?: string; svc?: ReturnType<typeof fakeService>; w?: ReturnType<typeof wallet>; off?: boolean; now?: () => number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "payer-server-"));
@@ -156,12 +158,67 @@ describe("the assistant server: one payment", () => {
 });
 
 describe("the assistant server: the MCP wire", () => {
-  it("lists ONE tool marked destructive; an error while paying is 'unknown' in fixed words, never 'refused'", async () => {
+  it("lists the paying tool marked destructive, then a read-only one; an error while paying is 'unknown' in fixed words, never 'refused'", async () => {
     const s = setup();
-    expect(await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }, served(s.d))).toEqual({ jsonrpc: "2.0", id: 1, result: { tools: [TOOL] } });
+    expect(await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }, served(s.d))).toMatchObject({ result: { tools: [TOOL, { name: "check", annotations: { readOnlyHint: true, destructiveHint: false } }] } });
     expect(TOOL.annotations.destructiveHint).toBe(true);
     s.store.marker = () => { throw new Error("disk"); };
     const r = await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "pay_listing", arguments: { listing_id: ID } } }, served(s.d));
     expect(r).toMatchObject({ result: { isError: true, structuredContent: { outcome: "unknown", reason: ERROR_WORDS } } });
+  });
+});
+
+describe("the assistant server: allowed listings", () => {
+  const OTHER = uuid("777788889999");
+  const tty = (answer: string | null = null, isTTY = true) => { const out: string[] = []; return { io: { isTTY, out: (x: string) => { out.push(x); }, ask: async () => answer }, out }; };
+  const word = `ALLOW ${SELLER.slice(0, 4)}...${SELLER.slice(-4)}`;
+  it("the file: none = any; a valid file = its listings and payees; a bad file pays NOTHING; an empty file allows nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "payer-allow-"));
+    expect(readAllow(dir)).toBe("any");
+    writeFileSync(join(dir, "allow"), `${ID} ${SELLER}\n${OTHER} ${ME}\n`); expect(readAllow(dir)).toEqual(new Map([[ID, SELLER], [OTHER, ME]]));
+    writeFileSync(join(dir, "allow"), ""); expect(readAllow(dir)).toEqual(new Map());
+    for (const t of [`${ID}\n`, `${ID} x\n`, `nope ${SELLER}\n`, `${ID} ${SELLER} extra\n`, `${ID} ${SELLER}\n${ID} ${ME}\n`, ` ${ID} ${SELLER}\n`]) { writeFileSync(join(dir, "allow"), t); expect(readAllow(dir), t).toBeNull(); }
+    const bad = mkdtempSync(join(tmpdir(), "payer-allow-")); mkdirSync(join(bad, "allow")); expect(readAllow(bad)).toBeNull();   // unreadable is not "no file"
+  });
+  it("with a list: a listing on it pays to its saved wallet; one not on it, a changed wallet or a bad file pays nothing and asks nothing of the server", async () => {
+    const ok = setup(); writeFileSync(join(ok.dir, "allow"), `${ID} ${SELLER}\n`); expect((await ok.pay()).outcome).toBe("settled");
+    const off = setup(); writeFileSync(join(off.dir, "allow"), `${OTHER} ${SELLER}\n`);
+    const r = await off.pay(); expect(r).toMatchObject({ outcome: "needs approval", payLink: `https://paywith.payzilla.ai/p/${ID}` }); expect(r.reason).toContain("not on your allowed list"); expect(off.svc.calls).toEqual([]);
+    const moved = setup(); writeFileSync(join(moved.dir, "allow"), `${ID} ${ME}\n`);
+    const m = await moved.pay(); expect(m.outcome).toBe("needs approval"); expect(m.reason).toContain(`allow remove ${ID}`); expect(moved.svc.calls).not.toContain("paid"); expect(moved.w.built()).toBe(0);
+    const bad = setup(); writeFileSync(join(bad.dir, "allow"), "junk\n"); const b = await bad.pay(); expect(b.outcome).toBe("needs approval"); expect(b.reason).toContain("allow any"); expect(bad.svc.calls).toEqual([]);
+  });
+  it("the list is read again on EVERY payment: a removed listing no longer pays", async () => {
+    const s = setup(); writeFileSync(join(s.dir, "allow"), `${ID} ${SELLER}\n`); expect((await s.pay()).outcome).toBe("settled");
+    const t = tty(); expect(await allowCommand(s.dir, ["remove", ID], fakeService().call, t.io)).toBe(0);
+    expect(readAllow(s.dir)).toEqual(new Map()); expect((await s.pay()).outcome).toBe("needs approval");
+  });
+  it("allow <id>: a person at a terminal, after the typed word, saves the wallet the server names now; a pipe or a wrong word changes nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "payer-allow-")), svc = fakeService();
+    expect(await allowCommand(dir, [ID], svc.call, tty(word, false).io)).toBe(2); expect(existsSync(join(dir, "allow"))).toBe(false); expect(svc.calls).toEqual([]);
+    expect(await allowCommand(dir, [ID], svc.call, tty("ALLOW yes").io)).toBe(1); expect(existsSync(join(dir, "allow"))).toBe(false);
+    const t = tty(word); expect(await allowCommand(dir, [ID], svc.call, t.io)).toBe(0); expect(readAllow(dir)).toEqual(new Map([[ID, SELLER]]));
+    expect(t.out.join("")).toContain(SELLER); expect(t.out.join("")).toContain("Check it with the seller"); expect(readFileSync(join(dir, "allow"), "utf8")).toBe(`${ID} ${SELLER}\n`);
+    expect(await allowCommand(dir, [ID], svc.call, tty(word).io)).toBe(1);   // already there: remove first, never overwritten
+    const sp = mkdtempSync(join(tmpdir(), "payer-allow-")); expect(await allowCommand(sp, [ID], svc.call, tty(`${word} \r`).io)).toBe(0); expect(readAllow(sp)).toEqual(new Map([[ID, SELLER]]));   // a Windows line end or a space still matches
+  });
+  it("allow any deletes the file (any verified listing again); list shows the state; a bad file is changed only by allow any", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "payer-allow-")); writeFileSync(join(dir, "allow"), `${ID} ${SELLER}\n`);
+    const l = tty(); expect(await allowCommand(dir, ["list"], fakeService().call, l.io)).toBe(0); expect(l.out.join("")).toBe(`${ID} ${SELLER}\n`);
+    expect(await allowCommand(dir, ["any"], fakeService().call, tty().io)).toBe(0); expect(existsSync(join(dir, "allow"))).toBe(false); expect(readAllow(dir)).toBe("any");
+    writeFileSync(join(dir, "allow"), "junk\n");
+    expect(await allowCommand(dir, ["remove", ID], fakeService().call, tty().io)).toBe(1); expect(await allowCommand(dir, [ID], fakeService().call, tty(word).io)).toBe(1); expect(readFileSync(join(dir, "allow"), "utf8")).toBe("junk\n");
+    expect(await allowCommand(dir, ["any"], fakeService().call, tty().io)).toBe(0); expect(readAllow(dir)).toBe("any");
+  });
+  it("removing the last listing says the empty list pays nothing, and list says so too", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "payer-allow-")); writeFileSync(join(dir, "allow"), `${ID} ${SELLER}\n`);
+    const r = tty(); expect(await allowCommand(dir, ["remove", ID], fakeService().call, r.io)).toBe(0); expect(r.out.join("")).toContain("now empty: nothing is paid");
+    const l = tty(); expect(await allowCommand(dir, ["list"], fakeService().call, l.io)).toBe(0); expect(l.out.join("")).toBe("The allowed list is empty: nothing is paid.\n");
+    writeFileSync(join(dir, "allow"), `${ID} ${SELLER}\n${uuid("777788889999")} ${SELLER}\n`);
+    const two = tty(); await allowCommand(dir, ["remove", ID], fakeService().call, two.io); expect(two.out.join("")).not.toContain("now empty");
+  });
+  it("allow any when the file cannot be removed (a folder in its place): a message, exit 1, nothing changed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "payer-allow-")); mkdirSync(join(dir, "allow")); writeFileSync(join(dir, "allow", "x"), "");
+    const t = tty(); expect(await allowCommand(dir, ["any"], fakeService().call, t.io)).toBe(1); expect(t.out.join("")).toContain("could not be removed"); expect(existsSync(join(dir, "allow"))).toBe(true);
   });
 });
