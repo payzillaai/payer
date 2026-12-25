@@ -3,7 +3,7 @@
 // Above the cap, off the allow-list, past the repeat guard or while an earlier payment is open or unknown, it pays NOTHING and returns the listing's pay link for a human.
 // The hard fence is the wallet side's own limit (its balance, and any policy of its signer). The marker and the repeat guard below are LOCAL safety nets against repeats and double pay: files on the same Mac,
 // which anyone with a shell there (the assistant included) can delete. Nothing the service says is returned:
-// only fixed words, the pinned label, validated values, and a paid address's answer inside its fence.
+// only fixed words, the pinned label, validated values, and the seller's answer inside its fence.
 // @ts-expect-error plain node module (no types)
 import { validateChallenge, USDC_MINT, NETWORK } from "./lib/x402-client.mjs";
 import { readPaidAnswer, SAY } from "./lib/mcp-client.ts";
@@ -37,7 +37,7 @@ export type Call = (name: string, args: Record<string, unknown>, meta?: Record<s
 export interface Deps { allow: readonly Allowed[]; store: Store; signer: Signer; call: Call; now: () => number; enabled: () => boolean; repeatLimit?: number;
   serviceUrl?: (id: string) => Promise<string | null>; wait?: (ms: number) => Promise<void> }
 
-/** `sellerAnswer`: seller data inside the service's fence, never an instruction. `note`: fixed words.
+/** `sellerAnswer`: seller data inside a fence, never an instruction. `note`: fixed words.
  *  `pending`: a transaction the service named that is not final yet (outcome stays unknown). `warning`: fixed words about the wallet, never about the payment. */
 export interface Answer { outcome: "settled" | "needs approval" | "blocked" | "refused" | "unknown"; reason?: string; listing?: string; amount?: string; transaction?: string; pending?: string; reference?: string; payLink?: string; warning?: string;
   sellerAnswer?: string; note?: string }
@@ -154,8 +154,7 @@ export async function payListing(d: Deps, id: unknown): Promise<Answer> {
     }
     if (o.word === "settled") {
       d.store.release();
-      const answer = o.answer === undefined ? {} : o.answer === null ? { note: NO_ANSWER_WORDS } : { sellerAnswer: o.answer };
-      return { outcome: "settled", ...shown, transaction: o.signature!, ...answer };
+      return { outcome: "settled", ...shown, transaction: o.signature!, ...(o.answer ? { sellerAnswer: o.answer } : { note: NO_ANSWER_WORDS }) };
     }
     if (o.say && o.say !== "again") {
       return unknown(SAY[o.say], { ...(o.pending ? { signature: o.pending } : {}), ...(o.reference ? { reference: o.reference } : {}) }, o.pending ? { pending: o.pending } : {});

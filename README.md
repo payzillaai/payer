@@ -2,12 +2,12 @@
 
 Let your AI assistant pay for things on the Payzilla Marketplace, in USDC on Solana, from a small wallet of its own. The wallet's key stays in your computer's keychain; Payzilla never sees it.
 
-MIT licence · release v0.4.0 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
+MIT licence · release v0.4.1 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
 
 **Cost to try:** the tool is free. You put a little USDC in the small wallet and pay only the listing's price (from 0.01 USDC). Payzilla pays the network fee today.
 
 ```bash
-git clone --branch v0.4.0 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
+git clone --branch v0.4.1 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
 ```
 Setup installs what the tool needs, makes the small wallet (only if this computer has none), adds `payzilla-wallet` and the Marketplace to Claude Code, and prints the line for Codex. Then it prints the wallet's address and a link a Solana wallet can open to send it USDC. Running it again keeps the wallet and the entries it finds. Setup runs on macOS and Linux (tested by us on macOS; on Linux its tests pass in CI, but a real setup has not been run yet); on Windows, use the steps by hand below.
 
@@ -37,7 +37,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 - Reads the listing from the Payzilla Marketplace and takes the receiving wallet and the price from it.
 - Pays only if the payment terms name that same wallet and price, the price is within your cap, and fewer than 10 payments went through in the last hour. Otherwise it pays nothing and gives you the listing's pay link, so you can pay yourself.
 - Pays Verified listings only, unless you turn on paid addresses: `node src/server.ts paid-addresses on`. Then it also pays Unverified sellers at `https://paywith.payzilla.ai/x/<service id>`. Payzilla has not checked them. Your cap, the 10 payments an hour and your allowed list still apply. Turn it off with `paid-addresses off`. An assistant that has only this tool cannot turn it on; one that can run commands or write files on your computer can.
-- For a paid address it returns the seller's answer, marked as seller data. For other listings it shows only that the payment settled, and its transaction.
+- Returns the seller's answer with the transaction, marked as seller data. For a listing that is not a paid address, the answer is cut at 1,000 characters and links are removed. If there is nothing it can show, it says so.
 - If you make an allowed list, pays only the listings on it, each only to the wallet saved when you allowed it.
 - Checks a listing without paying (`check`): the price, the receiving wallet, whether it is Verified, and whether the tool would pay it now or why not. A check is not an approval, and the listing can change before you pay.
 - Shows what the wallet did (`check` with no listing): its last 10 USDC movements, what it paid in 24 hours and 7 days, the balance and the payments left this hour. It reads them from Solana's public server, which can take up to a minute. A total is left empty when those 10 movements do not reach back far enough.
@@ -53,7 +53,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 ### By hand (Windows, or if you prefer)
 On Windows, open a normal PowerShell window, not "Run as administrator" (that one starts in `C:\Windows\System32`). Get the code and go into its folder:
 ```powershell
-git clone --branch v0.4.0 https://github.com/payzillaai/payer.git payzilla-payer
+git clone --branch v0.4.1 https://github.com/payzillaai/payer.git payzilla-payer
 cd payzilla-payer
 ```
 In PowerShell, type `npm.cmd` where this page says `npm` (and `claude.cmd` if you installed Claude Code with npm). Windows often blocks the plain `npm` command with an error that a script "cannot be loaded". Or use Command Prompt, where plain `npm` works. You do not need to change any PowerShell setting. Copy each command exactly; in Command Prompt leave out the `# ...` notes.
@@ -75,7 +75,7 @@ claude mcp add --transport http --scope user payzilla https://paywith.payzilla.a
 ## What the tool answers
 | Answer | Meaning |
 |---|---|
-| `settled` | Paid. The answer has the transaction. |
+| `settled` | Paid. You get the transaction and the seller's answer, or a note that it cannot be shown. |
 | `needs approval` | Paid nothing: above your cap, not on your allowed list, the listing's wallet changed since you allowed it, 10 payments in the last hour, or the tool is off. You get the pay link. |
 | `refused` | Paid nothing, nothing was sent. For example, the wallet holds less than the price, or the terms did not match the listing. After 10 refused tries in an hour, it tries at most once a minute. |
 | `unknown` | A payment may have been sent. The tool stops paying until you check. With a pending transaction: do not pay again; check it first. |
