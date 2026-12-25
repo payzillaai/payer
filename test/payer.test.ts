@@ -29,7 +29,7 @@ function rig(o: { sign?: SignOutcome | "throw"; paid?: unknown; listing?: Record
 describe("payer tool: pays by itself only inside the rule", () => {
   it("settles an allow-listed listing at the cap: marker held while signing, released after, one attempt counted, the pinned label (never seller text)", async () => {
     const r = rig(); const a = await payListing(r.d, ID);
-    expect(a).toEqual({ outcome: "settled", listing: "Test listing", amount: "0.01", transaction: SIG });
+    expect(a).toEqual({ outcome: "settled", listing: "Test listing", amount: "0.01", transaction: SIG, note: "Paid, but the seller's answer cannot be shown." });
     expect(r.calls).toEqual(["marketplace_get_listing", "listing_pay", "listing_pay+paid"]);
     expect(r.markerAtSign[0]?.state).toBe("pending"); expect(r.store.m).toBeNull(); expect(r.store.a).toEqual([NOW]);
     expect(JSON.stringify(a)).not.toContain("Ignore");
