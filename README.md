@@ -2,12 +2,12 @@
 
 Let your AI assistant pay for things on the Payzilla Marketplace, in USDC on Solana, from a small wallet of its own. The wallet's key stays in your computer's keychain; Payzilla never sees it.
 
-MIT licence · release v0.3.0 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
+MIT licence · release v0.4.0 (signed tag) · Node.js 24+ · macOS, Linux, Windows · for developers who run an AI assistant with local MCP servers (tested with Claude Code)
 
 **Cost to try:** the tool is free. You put a little USDC in the small wallet and pay only the listing's price (from 0.01 USDC). Payzilla pays the network fee today.
 
 ```bash
-git clone --branch v0.3.0 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
+git clone --branch v0.4.0 https://github.com/payzillaai/payer.git ~/payzilla-payer; node ~/payzilla-payer/src/setup.ts
 ```
 Setup installs what the tool needs, makes the small wallet (only if this computer has none), adds `payzilla-wallet` and the Marketplace to Claude Code, and prints the line for Codex. Then it prints the wallet's address and a link a Solana wallet can open to send it USDC. Running it again keeps the wallet and the entries it finds. Setup runs on macOS and Linux (tested by us on macOS; on Linux its tests pass in CI, but a real setup has not been run yet); on Windows, use the steps by hand below.
 
@@ -25,7 +25,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 
 **What can go wrong.** An AI assistant using this tool can pay without asking you each time. It can be misled by listing text or by other content (prompt injection), can make mistakes, and can be affected by bugs in this tool, in Payzilla's service or in a seller's service. Any program that runs as your user on your computer, including the AI assistant's shell, may be able to read the key in your keychain. A Solana transaction cannot be undone.
 
-**What protects you** is only: the small balance of the wallet this tool creates, the per-payment cap you set (0.50 USDC by default, up to 10 USDC), a repeat guard (10 payments an hour), your allowed list if you make one, and Payzilla's service limits (10 USDC per payment and 100 USDC a day across all users). These are safety nets, not guarantees, and they can change. Put in only what you are ready to lose. Withdraw what you do not need.
+**What protects you** is only: the small balance of the wallet this tool creates, the per-payment cap you set (0.50 USDC by default, up to 10 USDC), a repeat guard (10 payments an hour), your allowed list if you make one, and Payzilla's service limits (50 USDC per payment and 5,000 USDC a day across all users). These are safety nets, not guarantees, and they can change. Put in only what you are ready to lose. Withdraw what you do not need.
 
 **Verified** means Payzilla marked a listing itself after looking at it. It is not an endorsement or a guarantee. Payzilla may refuse a payment, change limits or stop the service at any time. Payzilla pays the network fee today and may stop doing so.
 
@@ -36,6 +36,8 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 ## What it does
 - Reads the listing from the Payzilla Marketplace and takes the receiving wallet and the price from it.
 - Pays only if the payment terms name that same wallet and price, the price is within your cap, and fewer than 10 payments went through in the last hour. Otherwise it pays nothing and gives you the listing's pay link, so you can pay yourself.
+- Pays Verified listings only, unless you turn on paid addresses: `node src/server.ts paid-addresses on`. Then it also pays Unverified sellers at `https://paywith.payzilla.ai/x/<service id>`. Payzilla has not checked them. Your cap, the 10 payments an hour and your allowed list still apply. Turn it off with `paid-addresses off`. An assistant that has only this tool cannot turn it on; one that can run commands or write files on your computer can.
+- For a paid address it returns the seller's answer, marked as seller data. For other listings it shows only that the payment settled, and its transaction.
 - If you make an allowed list, pays only the listings on it, each only to the wallet saved when you allowed it.
 - Checks a listing without paying (`check`): the price, the receiving wallet, whether it is Verified, and whether the tool would pay it now or why not. A check is not an approval, and the listing can change before you pay.
 - Shows what the wallet did (`check` with no listing): its last 10 USDC movements, what it paid in 24 hours and 7 days, the balance and the payments left this hour. It reads them from Solana's public server, which can take up to a minute. A total is left empty when those 10 movements do not reach back far enough.
@@ -51,7 +53,7 @@ This tool lets an AI assistant pay Payzilla Marketplace listings in USDC on Sola
 ### By hand (Windows, or if you prefer)
 On Windows, open a normal PowerShell window, not "Run as administrator" (that one starts in `C:\Windows\System32`). Get the code and go into its folder:
 ```powershell
-git clone --branch v0.3.0 https://github.com/payzillaai/payer.git payzilla-payer
+git clone --branch v0.4.0 https://github.com/payzillaai/payer.git payzilla-payer
 cd payzilla-payer
 ```
 In PowerShell, type `npm.cmd` where this page says `npm` (and `claude.cmd` if you installed Claude Code with npm). Windows often blocks the plain `npm` command with an error that a script "cannot be loaded". Or use Command Prompt, where plain `npm` works. You do not need to change any PowerShell setting. Copy each command exactly; in Command Prompt leave out the `# ...` notes.
@@ -90,6 +92,7 @@ node src/server.ts allow <listing id>                # pay only allowed listings
 node src/server.ts allow list                        # the listings you allowed and their wallets
 node src/server.ts allow remove <listing id>         # take one off the list
 node src/server.ts allow any                         # delete the list: any Verified listing again
+node src/server.ts paid-addresses on                 # also pay Unverified paid addresses (off by default); or: off
 node src/server.ts clear                             # after an unknown answer, once you checked the chain
 ```
 When you allow a listing, the tool saves the wallet Payzilla's service names at that moment. Check that wallet with the seller first. An empty list pays nothing. A program running as you can change the list, so the small balance stays the real limit.
